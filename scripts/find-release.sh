@@ -1,0 +1,69 @@
+#! /bin/bash
+# Find the next release of the library.
+#
+# Without a branch, take the newest PX4 version, which px4_msgs has a tag vX.Y.Z
+# for. If this repository has no release for X.Y yet, the next one is X.Y.0.
+# With a branch, it is the next patch release of that branch.
+#
+# The result is printed and, when running in GitHub Actions, written to
+# $GITHUB_OUTPUT as `branch=release/X.Y`, `commit=...`, `version=X.Y.Z` and
+# `px4_msgs=X.Y.Z`. They are missing when there is nothing to release.
+#
+# Usage: scripts/find-release.sh [release/X.Y]
+#
+# Environment:
+#   PX4_MSGS_URL  px4_msgs remote to read the PX4 versions from
+#   LIB_REMOTE    remote of this repository (default: origin)
+set -euo pipefail
+
+PX4_MSGS_URL="${PX4_MSGS_URL:-https://github.com/PX4/px4_msgs.git}"
+LIB_REMOTE="${LIB_REMOTE:-origin}"
+
+# Print a line, in GitHub Actions also on the page of the run
+say() {
+  echo "$1" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
+# Print the newest X.Y.Z that a remote has a tag for, e.g. with the pattern v1.18.*
+newest() {
+  git ls-remote --tags "$1" "refs/tags/$2" |
+    sed -n 's|^.*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$|\1|p' |
+    sort -V | tail -n 1
+}
+
+branch="${1:-}"
+if [ -z "$branch" ]; then
+  px4="$(newest "$PX4_MSGS_URL" 'v*')"
+  branch="release/${px4%.*}"
+fi
+if [[ ! "$branch" =~ ^release/[0-9]+\.[0-9]+$ ]] ||
+  ! commit="$(git ls-remote --exit-code --heads "$LIB_REMOTE" "refs/heads/$branch" | cut -f 1)"; then
+  echo "::error::There is no release branch $branch"
+  exit 1
+fi
+
+last="$(newest "$LIB_REMOTE" "v${branch#release/}.*")"
+if [ -z "$last" ]; then
+  version="${branch#release/}.0"
+elif [ -n "${1:-}" ]; then
+  version="${last%.*}.$((${last##*.} + 1))"
+else
+  say "Nothing to release, $branch has v$last"
+  exit 0
+fi
+
+px4_msgs="$(newest "$PX4_MSGS_URL" "v${version%.*}.*")"
+if [ -z "$px4_msgs" ]; then
+  echo "::error::px4_msgs has no release for PX4 ${version%.*}"
+  exit 1
+fi
+
+say "Next release is $version from $branch ($commit), with px4_msgs $px4_msgs"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  {
+    echo "branch=$branch"
+    echo "commit=$commit"
+    echo "version=$version"
+    echo "px4_msgs=$px4_msgs"
+  } >> "$GITHUB_OUTPUT"
+fi
