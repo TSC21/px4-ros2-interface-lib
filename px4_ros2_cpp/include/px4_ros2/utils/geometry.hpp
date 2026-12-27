@@ -13,7 +13,7 @@
  * In order to go from frame 1 to frame 2 we apply the following rotations consecutively.
  * 1) We rotate about our fixed X axis by an angle of "roll"
  * 2) We rotate about our fixed Y axis by an angle of "pitch"
- * 3) We rotate abour our fixed Z axis by an angle of "yaw"
+ * 3) We rotate about our fixed Z axis by an angle of "yaw"
  *
  * Note that this convention is equivalent to that of a
  * 3-2-1 intrinsic Tait-Bryan rotation sequence, i.e.
