@@ -58,3 +58,9 @@ repos:
     rev: 'v21.1.5'
     hooks:
       - id: clang-format
+
+  # Workflow hooks
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.35.0
+    hooks:
+      - id: check-github-workflows
