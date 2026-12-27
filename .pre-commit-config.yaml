@@ -47,6 +47,12 @@ repos:
       - id: ruff-format
         exclude: ^scripts/run-clang-tidy.py$
 
+  # Shell hooks
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
   # CPP hooks
   - repo: https://github.com/pre-commit/mirrors-clang-format
     rev: 'v21.1.5'
