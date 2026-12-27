@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as expected
+body:
+  - type: textarea
+    attributes:
+      label: What happens, and how to reproduce it
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: PX4 version
+      placeholder: v1.18.0, or main with the commit
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Library version or branch
+      placeholder: v1.18.0, release/1.18 or main
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: ROS 2 distribution
+      placeholder: Jazzy
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Board and connection
+      placeholder: Pixhawk 6C over serial, Pixhawk 6X over Ethernet, or simulation
+  - type: textarea
+    attributes:
+      label: Log output
+      render: shell
