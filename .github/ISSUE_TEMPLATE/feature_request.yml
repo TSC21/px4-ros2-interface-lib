@@ -1,0 +1,12 @@
+name: Feature request
+description: Suggest a new feature or a change
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: A clear and concise description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you would like to have
