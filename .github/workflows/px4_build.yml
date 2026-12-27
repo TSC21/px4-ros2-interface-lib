@@ -3,14 +3,14 @@ name: Build with PX4 container
 on:
   push:
     branches:
-      - 'main'
+    - 'test/**'
   pull_request:
     branches:
       - '**'
 
 jobs:
   build:
-    runs-on: [runs-on,"runner=${{ vars.RUNSON_CI_BUILDER_DEFAULT_X64 }}","run-id=${{ github.run_id }}"]
+    runs-on: ubuntu-latest
     container:
       image: px4io/px4-dev-ros2-galactic:2021-09-08
       options: --privileged --ulimit core=-1 --security-opt seccomp=unconfined
