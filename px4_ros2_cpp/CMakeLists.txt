@@ -197,6 +197,15 @@ target_include_directories(px4_ros2_cpp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT
 target_link_libraries(px4_ros2_cpp PUBLIC ament_index_cpp::ament_index_cpp Eigen3::Eigen rclcpp::rclcpp ${px4_msgs_TARGETS})
 target_compile_definitions(px4_ros2_cpp PUBLIC HAS_RCLCPP_PRE_SHUTDOWN=$<BOOL:${HAS_RCLCPP_PRE_SHUTDOWN}>)
 target_compile_definitions(px4_ros2_cpp PUBLIC PX4_ROS2_HAS_SURFACE_VEHICLE_MSGS=$<BOOL:${HAS_SURFACE_VEHICLE_MSGS}>)
+if(MSVC)
+    # The library does not mark the symbols it exports, and <cmath> only has M_PI with this definition
+    set_target_properties(px4_ros2_cpp PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    target_compile_definitions(px4_ros2_cpp PUBLIC _USE_MATH_DEFINES)
+elseif(APPLE)
+    # rclcpp and px4_msgs also bring the Python libraries of the messages, and a C++ program that loads
+    # one stops at its start. Load only the libraries that are used, as on Ubuntu.
+    target_link_options(px4_ros2_cpp PUBLIC LINKER:-dead_strip_dylibs)
+endif()
 
 ament_export_targets(px4_ros2_cpp HAS_LIBRARY_TARGET)
 ament_export_dependencies(
@@ -235,12 +244,6 @@ if(BUILD_TESTING)
     ament_lint_auto_find_test_dependencies()
 
     # Integration tests
-    add_library(integration_utils
-            test/integration/util.cpp
-    )
-    include_directories(include)
-    target_link_libraries(integration_utils PUBLIC ${PROJECT_NAME} rclcpp::rclcpp ${px4_msgs_TARGETS})
-
     ament_add_gtest(integration_tests
             test/integration/arming_check.cpp
             test/integration/global_navigation.cpp
@@ -250,20 +253,15 @@ if(BUILD_TESTING)
             test/integration/mode_executor.cpp
             test/integration/home_position_setter.cpp
             test/integration/overrides.cpp
+            test/integration/util.cpp
     )
     if(TARGET integration_tests)
-        target_link_libraries(integration_tests ${PROJECT_NAME} integration_utils)
+        target_link_libraries(integration_tests ${PROJECT_NAME} rclcpp::rclcpp ${px4_msgs_TARGETS})
         target_include_directories(integration_tests PRIVATE include)
     endif()
 
 
     # Unit tests
-    add_library(unit_utils
-            test/unit/utils/util.cpp
-    )
-    include_directories(include)
-    target_link_libraries(unit_utils PUBLIC Eigen3::Eigen)
-
     ament_add_gtest(${PROJECT_NAME}_unit_tests
             test/unit/global_navigation.cpp
             test/unit/local_navigation.cpp
@@ -279,9 +277,10 @@ if(BUILD_TESTING)
             test/unit/utils/geodesic.cpp
             test/unit/utils/geometry.cpp
             test/unit/utils/map_projection_impl.cpp
+            test/unit/utils/util.cpp
     )
     target_include_directories(${PROJECT_NAME}_unit_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR})
-    target_link_libraries(${PROJECT_NAME}_unit_tests ${PROJECT_NAME} unit_utils rclcpp::rclcpp ${px4_msgs_TARGETS})
+    target_link_libraries(${PROJECT_NAME}_unit_tests ${PROJECT_NAME} rclcpp::rclcpp ${px4_msgs_TARGETS})
 endif()
 
 ament_package()

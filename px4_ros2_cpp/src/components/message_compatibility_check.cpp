@@ -5,8 +5,6 @@
 
 #include "px4_ros2/components/message_compatibility_check.hpp"
 
-#include <unistd.h>
-
 #if defined(ROS2_ROLLING) || defined(ROS2_LYRICAL)
 #include <ament_index_cpp/get_package_share_path.hpp>
 #include <filesystem>
@@ -20,6 +18,7 @@
 #include <px4_ros2/utils/message_version.hpp>
 #include <regex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef ROS2_HUMBLE_OR_GALACTIC
@@ -146,7 +145,7 @@ RequestMessageFormatReturn requestMessageFormat(
       break;
     }
 
-    usleep(100000);
+    std::this_thread::sleep_for(100ms);
   }
 
   RequestMessageFormatReturn request_message_format_return{RequestMessageFormatReturn::Timeout};
@@ -164,7 +163,7 @@ RequestMessageFormatReturn requestMessageFormat(
         break;
       }
 
-      usleep(100000);
+      std::this_thread::sleep_for(100ms);
     }
 
     auto start_time = std::chrono::steady_clock::now();

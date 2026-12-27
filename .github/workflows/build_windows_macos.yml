@@ -1,0 +1,84 @@
+name: Build on Windows and macOS
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    # the weekly run only happens in this repository, a manual run also works in a fork
+    if: github.event_name != 'schedule' || github.repository == 'Auterion/px4-ros2-interface-lib'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022 # the conda compiler package needs Visual Studio 2022
+            init-shell: cmd.exe
+            shell: cmd /C call {0}
+          - os: macos-latest
+            init-shell: bash
+            shell: bash -el {0}
+          - os: macos-15-intel
+            init-shell: bash
+            shell: bash -el {0}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src/px4-ros2-interface-lib
+      - uses: actions/checkout@v7
+        with:
+          repository: PX4/px4_msgs
+          path: src/px4_msgs
+
+      # RoboStack has ROS 2 packages for Windows and macOS
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: ros_jazzy
+          init-shell: ${{ matrix.init-shell }}
+          cache-environment: true
+          cache-downloads: true
+          condarc: |
+            channels:
+              - conda-forge
+              - robostack-jazzy
+          create-args: >-
+            python=3.11
+            ros-jazzy-ros-base
+            ros-jazzy-ament-cmake
+            ros-jazzy-ament-lint-auto
+            ros-jazzy-ament-lint-common
+            ros-jazzy-eigen3-cmake-module
+            colcon-common-extensions
+            empy
+            cmake
+            ninja
+            c-compiler
+            cxx-compiler
+
+      # ROS builds its own version of GoogleTest, but the compiler finds these headers first
+      - name: Remove the GoogleTest headers of conda
+        if: runner.os == 'macOS'
+        run: rm -rf "$CONDA_PREFIX/include/gtest"
+
+      - name: Build
+        run: colcon build --packages-up-to px4_ros2_cpp
+
+      - name: Create the folder for the files of the unit tests
+        if: runner.os == 'Windows'
+        run: if not exist \tmp mkdir \tmp
+
+      # Creating a ROS node hangs if the runner cannot resolve its own name
+      - name: Add the host name
+        if: runner.os == 'macOS'
+        run: for ip in 127.0.0.1 ::1; do echo "$ip $(hostname)"; done | sudo tee -a /etc/hosts
+
+      - name: Unit tests
+        run: colcon test --packages-select px4_ros2_cpp --event-handlers console_direct+ --return-code-on-test-failure --ctest-args -R unit_tests

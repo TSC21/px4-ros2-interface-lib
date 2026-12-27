@@ -3,13 +3,16 @@
  * SPDX-License-Identifier: BSD-3-Clause
  ****************************************************************************/
 
+#ifdef __linux__
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/types.h>
 #include <unistd.h>
+#endif
 
 #include <fstream>
+#include <iterator>
 #include <px4_ros2/mission/mission.hpp>
 #include <px4_ros2/third_party/nlohmann/json.hpp>
 #include <px4_ros2/utils/geometry.hpp>
@@ -77,6 +80,7 @@ MissionFileMonitor::MissionFileMonitor(
       _filename(std::move(filename)),
       _on_mission_update(std::move(on_mission_update))
 {
+#ifdef __linux__
   _event_fd = eventfd(0, 0);
   if (_event_fd < 0) {
     RCLCPP_ERROR(_node->get_logger(), "eventfd() failed (%s)", strerror(errno));
@@ -88,10 +92,22 @@ MissionFileMonitor::MissionFileMonitor(
   _update_timer->cancel();
 
   _thread = std::thread(&MissionFileMonitor::run, this);
+#else
+  // There is no inotify, so compare the content
+  _update_timer = _node->create_wall_timer(200ms, [this] {
+    std::ifstream file(_filename);
+    std::string content{std::istreambuf_iterator<char>(file), {}};
+    if (!content.empty() && content != _last_content) {
+      _last_content = std::move(content);
+      fileUpdated();
+    }
+  });
+#endif
 }
 
 MissionFileMonitor::~MissionFileMonitor()
 {
+#ifdef __linux__
   // Wake up thread
   uint64_t value = 1;
   const int ret = write(_event_fd, &value, sizeof(value));
@@ -99,8 +115,10 @@ MissionFileMonitor::~MissionFileMonitor()
     _thread.join();
   }
   close(_event_fd);
+#endif
 }
 
+#ifdef __linux__
 void MissionFileMonitor::run()
 {
   constexpr int kBufLen = 16 * (sizeof(inotify_event) + 16);
@@ -168,6 +186,7 @@ void MissionFileMonitor::run()
   inotify_rm_watch(fd, wd);
   close(fd);
 }
+#endif
 
 void MissionFileMonitor::fileUpdated()
 {

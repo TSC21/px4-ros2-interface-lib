@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  ****************************************************************************/
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -351,6 +353,15 @@ void MissionExecutor::savePersistentState()
     RCLCPP_DEBUG(_node.get_logger(), "Saving persistent state to file '%s'",
                  _persistence_filename.c_str());
 
+#ifdef _WIN32
+    nlohmann::json j;
+    _state.toJson(j);
+    std::ofstream file(_persistence_filename);
+    if (!(file << j)) {
+      RCLCPP_ERROR(_node.get_logger(), "Failed to write JSON to file '%s'",
+                   _persistence_filename.c_str());
+    }
+#else
     int fd = open(_persistence_filename.c_str(), O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
     if (fd < 0) {
       RCLCPP_ERROR(_node.get_logger(), "Failed to open file '%s' for writing (%s)",
@@ -373,6 +384,7 @@ void MissionExecutor::savePersistentState()
       fsync(fd);
       close(fd);
     }
+#endif
   }
 }
 
@@ -382,6 +394,7 @@ void MissionExecutor::clearPersistentState() const
     RCLCPP_DEBUG(_node.get_logger(), "Removing persistent state file '%s'",
                  _persistence_filename.c_str());
     std::remove(_persistence_filename.c_str());
+#ifndef _WIN32
     // Call fsync on the parent directory to ensure it's flushed to disk
     const int fd =
         open(std::filesystem::path(_persistence_filename).parent_path().c_str(), O_RDONLY);
@@ -389,6 +402,7 @@ void MissionExecutor::clearPersistentState() const
       fsync(fd);
       close(fd);
     }
+#endif
   }
 }
 void MissionExecutor::PersistentState::toJson(nlohmann::json& j) const
