@@ -185,15 +185,19 @@ class MissionFileMonitor {
   ~MissionFileMonitor();
 
  private:
-  void run();
   void fileUpdated();
 
   std::shared_ptr<rclcpp::Node> _node;
   const std::filesystem::path _filename;
   const std::function<void(std::shared_ptr<Mission>)> _on_mission_update;
+  rclcpp::TimerBase::SharedPtr _update_timer;
+#ifdef __linux__
+  void run();
   std::thread _thread;
   int _event_fd{-1};
-  rclcpp::TimerBase::SharedPtr _update_timer;
+#else
+  std::string _last_content;
+#endif
 };
 
 /** @}*/
