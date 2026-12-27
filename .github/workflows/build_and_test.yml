@@ -27,7 +27,6 @@ jobs:
         id: ros-build
         uses: ros-tooling/action-ros-ci@v0.3
         with:
-          package-name:
           import-token: ${{ secrets.GITHUB_TOKEN }}
           vcs-repo-file-url: |
             $GITHUB_WORKSPACE/dependencies.repos
