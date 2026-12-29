@@ -16,11 +16,13 @@
 #include <px4_ros2/components/mode_executor.hpp>
 #include <px4_ros2/control/setpoint_types/multicopter/goto.hpp>
 #include <px4_ros2/odometry/local_position.hpp>
+#include <px4_ros2/utils/geodesic.hpp>
 #include <px4_ros2/utils/geometry.hpp>
 #include <px4_ros2/vehicle_state/home_position.hpp>
 #include <px4_ros2/vehicle_state/land_detected.hpp>
 #include <px4_ros2/vehicle_state/vehicle_status.hpp>
 #include <px4_ros2_sdk_interfaces/action/go_to.hpp>
+#include <px4_ros2_sdk_interfaces/action/go_to_global.hpp>
 #include <px4_ros2_sdk_interfaces/action/land.hpp>
 #include <px4_ros2_sdk_interfaces/action/rtl.hpp>
 #include <px4_ros2_sdk_interfaces/action/takeoff.hpp>
@@ -117,6 +119,7 @@ class GoToMode : public px4_ros2::ModeBase {
 class ServerExecutor : public px4_ros2::ModeExecutorBase {
  public:
   using GoTo = px4_ros2_sdk_interfaces::action::GoTo;
+  using GoToGlobal = px4_ros2_sdk_interfaces::action::GoToGlobal;
   using Land = px4_ros2_sdk_interfaces::action::Land;
   using Rtl = px4_ros2_sdk_interfaces::action::Rtl;
   using Takeoff = px4_ros2_sdk_interfaces::action::Takeoff;
@@ -129,7 +132,8 @@ class ServerExecutor : public px4_ros2::ModeExecutorBase {
         _mode(owned_mode),
         _home_position(std::make_shared<px4_ros2::HomePosition>(owned_mode)),
         _land_detected(std::make_shared<px4_ros2::LandDetected>(owned_mode)),
-        _vehicle_status(std::make_shared<px4_ros2::VehicleStatus>(owned_mode))
+        _vehicle_status(std::make_shared<px4_ros2::VehicleStatus>(owned_mode)),
+        _map_projection(owned_mode)
   {
     _update_timer = _node.create_wall_timer(200ms, [this] { update(); });
   }
@@ -281,6 +285,27 @@ class ServerExecutor : public px4_ros2::ModeExecutorBase {
     start(goal, target_ned_m);
     const float heading_rad = std::remainder(request.heading, 2. * M_PI);
     flyTo(target_ned_m, request.set_heading ? heading_rad : _mode.localPosition().heading());
+  }
+
+  void runGoToGlobal(const GoalPtr& goal, const GoToGlobal::Goal& request)
+  {
+    if (request.latitude == 0. && request.longitude == 0.) {
+      goal->finish(Reason::REFUSED, "The latitude and longitude are not set");
+      return;
+    }
+    if (!_map_projection.isInitialized()) {
+      goal->finish(Reason::REFUSED, "PX4 has no global position");
+      return;
+    }
+    const Eigen::Vector2f from_home_ne_m =
+        _map_projection.globalToLocal(Eigen::Vector2d{request.latitude, request.longitude}) -
+        homePosition().head<2>();
+    runGoTo(goal, GoTo::Goal()
+                      .set__north(from_home_ne_m.x())
+                      .set__east(from_home_ne_m.y())
+                      .set__up(request.height_above_home)
+                      .set__set_heading(request.set_heading)
+                      .set__heading(request.heading));
   }
 
   void runLand(const GoalPtr& goal, const Land::Goal&)
@@ -471,6 +496,8 @@ class ServerExecutor : public px4_ros2::ModeExecutorBase {
     if (!_takeoff_server && now - _start_time > 4s) {
       _takeoff_server = createServer<Takeoff>("takeoff", &ServerExecutor::runTakeoff);
       _go_to_server = createServer<GoTo>("go_to", &ServerExecutor::runGoTo);
+      _go_to_global_server =
+          createServer<GoToGlobal>("go_to_global", &ServerExecutor::runGoToGlobal);
       _land_server = createServer<Land>("land", &ServerExecutor::runLand);
       _rtl_server = createServer<Rtl>("rtl", &ServerExecutor::runRtl);
       RCLCPP_INFO(_node.get_logger(), "Ready, select the mode '%s'", kName.c_str());
@@ -550,6 +577,7 @@ class ServerExecutor : public px4_ros2::ModeExecutorBase {
   std::shared_ptr<px4_ros2::HomePosition> _home_position;
   std::shared_ptr<px4_ros2::LandDetected> _land_detected;
   std::shared_ptr<px4_ros2::VehicleStatus> _vehicle_status;
+  px4_ros2::MapProjection _map_projection;
 
   GoalPtr _goal;
   Eigen::Vector3f _target_ned_m{Eigen::Vector3f::Zero()};
@@ -573,6 +601,7 @@ class ServerExecutor : public px4_ros2::ModeExecutorBase {
 
   rclcpp_action::Server<Takeoff>::SharedPtr _takeoff_server;
   rclcpp_action::Server<GoTo>::SharedPtr _go_to_server;
+  rclcpp_action::Server<GoToGlobal>::SharedPtr _go_to_global_server;
   rclcpp_action::Server<Land>::SharedPtr _land_server;
   rclcpp_action::Server<Rtl>::SharedPtr _rtl_server;
 };
