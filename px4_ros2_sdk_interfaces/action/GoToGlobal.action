@@ -1,0 +1,11 @@
+# Fly to a latitude and longitude and hold the position
+float64 latitude  # [deg]
+float64 longitude  # [deg]
+float32 height_above_home  # [m] Has to be positive
+bool set_heading  # If false, the vehicle keeps its heading
+float32 heading  # [rad] From north, clockwise
+---
+uint8 reason  # See Reason.msg
+string message  # For people
+---
+float32 distance_remaining  # [m]
