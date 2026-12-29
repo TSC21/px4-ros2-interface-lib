@@ -1,0 +1,52 @@
+name: Install the test release
+on:
+  push:
+    branches:
+    - 'test/**'
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install from the release page (${{ matrix.distro }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+        arch: [amd64, arm64]
+    steps:
+      - name: Download the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v1.18.0" --repo "$GITHUB_REPOSITORY" --dir debs --pattern "ros-${{ matrix.distro }}-*_${{ matrix.arch }}.deb"
+      - name: Install them in a clean container
+        run: |
+          sha256sum debs/*
+          docker run --rm -v "$PWD/debs":/debs:ro ros:${{ matrix.distro }}-ros-base bash -ec '
+            apt-get update -qq; cd /debs; apt install -y ./ros-*.deb > /tmp/log 2>&1 || { tail -n 20 /tmp/log; exit 1; }
+            dpkg-query -W "ros-*-px4-*"; . "/opt/ros/$ROS_DISTRO/setup.bash"; ros2 pkg prefix px4_ros2_cpp; python3 -c "import px4_ros2; print(px4_ros2.__file__, px4_ros2.components.__name__)"'
+
+  declared:
+    name: Build with the declared dependencies (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: test/2026-12-27-3-backport
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v1.18.0 --repo "$GITHUB_REPOSITORY" --dir debs --pattern "ros-${{ matrix.distro }}-px4-msgs_*_amd64.deb"
+      - run: .github/declared_deps.sh ${{ matrix.distro }} 1.18.0 debs release out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: declared-${{ matrix.distro }}
+          path: out
