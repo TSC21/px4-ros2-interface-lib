@@ -1,5 +1,8 @@
 name: Build on Windows and macOS
 on:
+  push:
+    branches:
+    - 'test/**'
   schedule:
     - cron: '23 5 * * 1'
   workflow_dispatch:
