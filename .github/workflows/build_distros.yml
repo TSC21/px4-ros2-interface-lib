@@ -2,7 +2,7 @@ name: Build on all ROS distributions
 on:
   push:
     branches:
-      - 'main'
+    - 'test/**'
   pull_request:
     branches:
       - '**'

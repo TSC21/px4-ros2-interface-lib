@@ -1,0 +1,29 @@
+name: Extra checks
+on:
+  push:
+    branches:
+    - 'test/**'
+
+jobs:
+  # The same settings as in release.yml, with jobs that fail on Rolling
+  called:
+    name: Called workflow
+    uses: ./.github/workflows/allowed_inner.yml
+
+  matrix:
+    name: Package that fails on purpose on Rolling (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.distro == 'rolling' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, rolling]
+    steps:
+      - run: '[ ${{ matrix.distro }} != rolling ]'
+
+  after:
+    name: The jobs after it still run
+    needs: [called, matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "called workflow ${{ needs.called.result }}, packages ${{ needs.matrix.result }}"

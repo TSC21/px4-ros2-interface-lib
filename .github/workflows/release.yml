@@ -1,24 +1,9 @@
 name: Release
 
 on:
-  # A new PX4 release is picked up within a day
-  schedule:
-    - cron: '47 6 * * *'
-  workflow_dispatch:
-    inputs:
-      branch:
-        description: 'Release branch for the next patch release or the very first release (e.g. release/1.18). Leave empty to check for a new PX4 release'
-        required: false
-        type: string
-  # Only checks that the packages build, with nothing but the dependencies that package.xml names
-  pull_request:
+  push:
     branches:
-      - '**'
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/build-debian-packages.sh'
-      - 'px4_ros2_*/package.xml'
-      - 'px4_ros2_*/CMakeLists.txt'
+    - 'test/**'
 
 permissions:
   contents: read
@@ -39,8 +24,12 @@ jobs:
         id: find
         if: github.event_name != 'pull_request'
         env:
-          BRANCH: ${{ inputs.branch }}
-        run: scripts/find-release.sh "$BRANCH"
+          BRANCH: release/1.18
+          LIB_REMOTE: https://github.com/Auterion/px4-ros2-interface-lib.git
+        run: |
+          scripts/find-release.sh "$BRANCH"
+          sed -i "s|^branch=release/|branch=test/2026-12-27-release-|" "$GITHUB_OUTPUT"
+          echo "commit=$(git ls-remote origin refs/heads/test/2026-12-27-release-1.18 | cut -f 1)" >> "$GITHUB_OUTPUT"
 
   test:
     needs: find
@@ -126,10 +115,11 @@ jobs:
           git add px4_ros2_cpp px4_ros2_py
           git commit -m "chore(release): $VERSION"
           git tag "v$VERSION"
-          git push --atomic origin "HEAD:refs/heads/$BRANCH" "v$VERSION"
+          git push --dry-run --atomic origin "HEAD:refs/heads/$BRANCH" "v$VERSION"
 
   # A job of its own, so that it can be started again if an upload fails
   publish:
+    if: false
     needs: [find, tag]
     runs-on: ubuntu-latest
     permissions:
@@ -150,3 +140,83 @@ jobs:
           gh release create "v$VERSION" ./*.deb --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --latest=false \
             --generate-notes --notes-start-tag "$PREVIOUS" \
             --notes "For PX4 v${VERSION%.*}, with packages for $distros. Download the ones for your ROS distribution and processor (amd64 or arm64), and install them with \`sudo apt install ./ros-*.deb\`. The packages for Rolling fit the ROS image from the day of this release (\`ros:rolling-ros-base\`). If they are missing or do not work with your Rolling, build from source."
+
+  check:
+    name: Check like in a pull request (${{ matrix.distro }}, ${{ matrix.arch }})
+    needs: find
+    if: github.event_name == 'pull_request' || needs.find.outputs.version != ''
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    container: ros:${{ matrix.distro }}-ros-base
+    # If Rolling does not build, the release has no packages for it
+    continue-on-error: ${{ matrix.distro == 'rolling' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+        arch: [amd64, arm64]
+    steps:
+      # The script comes from main, the release branch may not have it
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          path: release
+      - name: Build the packages
+        working-directory: release
+        env:
+          VERSION: ''
+          PX4_MSGS: ''
+        run: ../scripts/build-debian-packages.sh --check-dependencies
+      - uses: actions/upload-artifact@v7
+        with:
+          name: check-${{ matrix.distro }}-${{ matrix.arch }}
+          path: release/packages/*.deb
+          if-no-files-found: error
+
+  try:
+    name: Install and fly (${{ matrix.distro }}, ${{ matrix.arch }})
+    needs: [find, package]
+    if: ${{ !cancelled() && needs.find.outputs.version != '' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.find.outputs.commit }}
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.distro }}-${{ matrix.arch }}
+          path: debs
+      - name: Install, build the examples and fly one
+        run: .github/try_release.sh ${{ matrix.distro }} v1.18.0 debs release/examples out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: try-${{ matrix.distro }}-${{ matrix.arch }}
+          path: out
+
+  install:
+    name: Install from the release page (${{ matrix.distro }}, ${{ matrix.arch }})
+    needs: [find, publish]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+        arch: [amd64, arm64]
+    steps:
+      - name: Download the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v${{ needs.find.outputs.version }}" --repo "$GITHUB_REPOSITORY" --dir debs --pattern "ros-${{ matrix.distro }}-*_${{ matrix.arch }}.deb"
+      - name: Install them in a clean container
+        run: |
+          sha256sum debs/*
+          docker run --rm -v "$PWD/debs":/debs:ro ros:${{ matrix.distro }}-ros-base bash -ec '
+            apt-get update -qq; cd /debs; apt install -y ./ros-*.deb > /tmp/log 2>&1 || { tail -n 20 /tmp/log; exit 1; }
+            dpkg-query -W "ros-*-px4-*"; . "/opt/ros/$ROS_DISTRO/setup.bash"; ros2 pkg prefix px4_ros2_cpp; python3 -c "import px4_ros2; print(px4_ros2.__file__, px4_ros2.components.__name__)"'

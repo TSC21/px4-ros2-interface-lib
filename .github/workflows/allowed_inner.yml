@@ -1,0 +1,15 @@
+name: Called by the extra checks
+on:
+  workflow_call:
+
+jobs:
+  inner:
+    name: Fails on purpose on Rolling (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.distro == 'rolling' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, rolling]
+    steps:
+      - run: '[ ${{ matrix.distro }} != rolling ]'
