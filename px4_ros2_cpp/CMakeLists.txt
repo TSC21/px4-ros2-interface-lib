@@ -129,6 +129,7 @@ set(HEADER_FILES
         include/px4_ros2/odometry/angular_velocity.hpp
         include/px4_ros2/odometry/airspeed.hpp
         include/px4_ros2/odometry/odometry.hpp
+        include/px4_ros2/utils/clock.hpp
         include/px4_ros2/utils/frame_conversion.hpp
         include/px4_ros2/utils/geodesic.hpp
         include/px4_ros2/utils/geometry.hpp

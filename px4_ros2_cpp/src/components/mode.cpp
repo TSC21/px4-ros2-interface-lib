@@ -15,6 +15,7 @@
 
 #include "px4_ros2/components/message_compatibility_check.hpp"
 #include "px4_ros2/components/wait_for_fmu.hpp"
+#include "px4_ros2/utils/clock.hpp"
 #include "px4_ros2/utils/message_version.hpp"
 #include "registration.hpp"
 
@@ -150,7 +151,8 @@ void ModeBase::callOnActivate()
   _is_active = true;
   _completed = false;
   _setpoint_timeout_warned = false;
-  _last_setpoint_update = node().get_clock()->now();
+  _setpoint_update_clock = simOrSteadyClock(node());
+  _last_setpoint_update = _setpoint_update_clock->now();
   onActivate();
 
   if (_setpoint_update_rate_hz > FLT_EPSILON) {
@@ -177,11 +179,10 @@ void ModeBase::updateSetpointUpdateTimer()
 
   if (activate) {
     if (!_setpoint_update_timer) {
-      // Use node clock for sim time support
       _setpoint_update_timer = rclcpp::create_timer(
-          &node(), node().get_clock(),
+          &node(), _setpoint_update_clock,
           rclcpp::Duration::from_seconds(1.0 / _setpoint_update_rate_hz), [this]() {
-            const auto now = node().get_clock()->now();
+            const auto now = _setpoint_update_clock->now();
             const float dt_s = (now - _last_setpoint_update).seconds();
             _last_setpoint_update = now;
             _setpoint_config_sent = false;

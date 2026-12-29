@@ -271,6 +271,7 @@ class ModeBase : public Context {
 
   float _setpoint_update_rate_hz{0.f};
   rclcpp::TimerBase::SharedPtr _setpoint_update_timer;
+  rclcpp::Clock::SharedPtr _setpoint_update_clock;  ///< Set on activation
   rclcpp::Time _last_setpoint_update{};
 
   ConfigOverrides _config_overrides;
