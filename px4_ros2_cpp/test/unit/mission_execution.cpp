@@ -13,6 +13,7 @@
 
 #include "fake_registration.hpp"
 #include "utils/ros_log_capture.hpp"
+#include "utils/system_time.hpp"
 #include "utils/wait_for.hpp"
 
 TEST(MissionExecutor, json)
@@ -195,6 +196,30 @@ Setting current mission item to 5
 Mission completed
 )V0G0N");
   log_capture->checkHasNoErrors();
+}
+
+TEST_F(MissionExecutionTester, holdSystemTimeChange)
+{
+  // GIVEN: a mission that holds for 100 ms
+  const px4_ros2::Mission mission(
+      {px4_ros2::ActionItem("hold", px4_ros2::ActionArguments{{{"duration", 0.1}}}),
+       px4_ros2::ActionItem("rtl")});
+  MissionExecutorTest mission_executor(
+      "my mission",
+      px4_ros2::MissionExecutor::Configuration().withTrajectoryExecutor<TrajectoryExecutorTest>(),
+      *node, fake_autopilot);
+  ASSERT_TRUE(mission_executor.doRegister());
+  mission_executor.setMission(mission);
+  int current_item = -1;
+  mission_executor.onProgressUpdate([&current_item](int index) { current_item = index; });
+  mission_executor.setModeAndArm(mission_executor.modeId());
+  ASSERT_TRUE(waitFor(node, [&current_item] { return current_item == 0; }));
+
+  // WHEN: the system time is set back
+  changeSystemTime<-3600>(*node);
+
+  // THEN: the mission goes on
+  EXPECT_TRUE(waitFor(node, [&current_item] { return current_item >= 1; }));
 }
 
 class CustomActionTest : public px4_ros2::ActionInterface {
