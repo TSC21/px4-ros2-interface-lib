@@ -6,6 +6,7 @@ find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
         action/GoTo.action
+        action/GoToGlobal.action
         action/Land.action
         action/Rtl.action
         action/Takeoff.action
