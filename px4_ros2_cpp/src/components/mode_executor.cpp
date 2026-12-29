@@ -209,10 +209,16 @@ void ModeExecutorBase::arm(const CompletedCallback& on_completed, bool run_prefl
     return;
   }
 
-  // Wait until our internal state changes to armed
+  // Wait until our internal state changes to armed. The FMU sends the status at least every 500 ms.
+  // If it is still disarmed after 1 s, the vehicle has been disarmed again in between.
+  const auto deadline = std::chrono::steady_clock::now() + 1s;
   _current_wait_vehicle_status.activate(
-      [this](const px4_msgs::msg::VehicleStatus::UniquePtr& msg) { return _is_armed; },
-      on_completed);
+      [this, deadline](const px4_msgs::msg::VehicleStatus::UniquePtr& msg) {
+        return _is_armed || std::chrono::steady_clock::now() > deadline;
+      },
+      [this, on_completed](Result result) {
+        on_completed(result == Result::Success && !_is_armed ? Result::Deactivated : result);
+      });
 }
 
 void ModeExecutorBase::disarm(const CompletedCallback& on_completed, bool forced)
