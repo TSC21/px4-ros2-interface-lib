@@ -1,0 +1,97 @@
+name: Test
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  distros:
+    name: Build and unit tests (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/px4-ros2-interface-lib
+          fetch-depth: 4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ${{ matrix.distro }}-${{ github.sha }}
+          restore-keys: ${{ matrix.distro }}-
+      - name: Dependencies
+        run: |
+          vcs import src < src/px4-ros2-interface-lib/dependencies.repos
+          git -C src/px4_msgs log -1 --format='px4_msgs %H'
+          apt-get update -qq
+          apt-get install -y -qq ccache
+          for i in 1 2 3; do rosdep update && break; sleep 30; done
+          rosdep install --from-paths src --ignore-src -y
+      - name: What the library needs on Rolling (one header is gone, and NAN needs cmath)
+        if: matrix.distro == 'rolling'
+        run: |
+          sed -i '/get_package_share_directory.hpp/d' \
+            src/px4-ros2-interface-lib/px4_ros2_cpp/src/components/message_compatibility_check.cpp
+          echo "CXXFLAGS=-include cmath" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          . "/opt/ros/$ROS_DISTRO/setup.bash"
+          export CCACHE_DIR=$PWD/.ccache
+          colcon build --cmake-args -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: ${{ matrix.distro }}-${{ github.sha }}
+      - name: Unit tests
+        run: |
+          . install/setup.bash
+          colcon test --packages-select px4_ros2_cpp --ctest-args -R unit_tests
+          colcon test-result --all || true
+          colcon test-result --verbose
+          ./build/px4_ros2_cpp/px4_ros2_cpp_unit_tests --gtest_filter='ModeExecutor.*' 2>&1 | grep '^\['
+      - name: The new tests twenty times in a row
+        run: |
+          . install/setup.bash
+          ./build/px4_ros2_cpp/px4_ros2_cpp_unit_tests --gtest_filter='ModeExecutor.*' --gtest_repeat=20 > out.txt 2>&1 || true
+          echo "passed: $(grep -c '^\[       OK' out.txt), failed: $(grep -cE '^\[  FAILED  \] ModeExecutor\.[A-Za-z]+ \(' out.txt)"
+          if grep -E '^\[  FAILED|Failure' out.txt; then exit 1; fi
+          test "$(grep -c '^\[       OK' out.txt)" = 80
+      - name: Each new test fails without its change
+        if: matrix.distro == 'jazzy'
+        run: |
+          git config --global --add safe.directory '*'
+          . install/setup.bash
+          export CCACHE_DIR=$PWD/.ccache
+          lib=src/px4-ros2-interface-lib
+          try() { # what is built, and the tests that have to fail
+            echo "=== $1"
+            git -C $lib diff --stat HEAD -- px4_ros2_cpp
+            colcon build --packages-select px4_ros2_cpp --cmake-args -DCMAKE_CXX_COMPILER_LAUNCHER=ccache 2>&1 | tail -3
+            ./build/px4_ros2_cpp/px4_ros2_cpp_unit_tests --gtest_filter='ModeExecutor.*' > out.txt 2>&1 || true
+            grep -E '^\[ |Failure|Value of|Actual|Expected' out.txt || true
+            grep -oE '^\[  FAILED  \] ModeExecutor\.[A-Za-z]+' out.txt | sed 's/.*\.//' | sort -u | tr '\n' ' ' > failed.txt || true
+            echo "expected: $2"
+            echo "failed:   $(cat failed.txt)"
+            [ "$(cat failed.txt)" = "$2" ]
+          }
+          git -C $lib checkout -q HEAD~3 -- px4_ros2_cpp/src px4_ros2_cpp/include
+          try "main" "armEndsIfVehicleDisarmsAtOnce disarmEndsScheduledMode "
+          git -C $lib checkout -q HEAD~2 -- px4_ros2_cpp/src px4_ros2_cpp/include
+          try "only the first commit" "armEndsIfVehicleDisarmsAtOnce "
+          git -C $lib checkout -q HEAD -- px4_ros2_cpp
+          f=$lib/px4_ros2_cpp/src/components/mode_executor.cpp
+          sed -i -e '/const auto deadline = /d' -e 's/\[this, deadline\](\(.*\)) {/[this, num = 0](\1) mutable {/' -e 's/std::chrono::steady_clock::now() > deadline/++num == 2/' $f
+          git -C $lib diff -- px4_ros2_cpp
+          try "two disarmed messages in a row in place of the time" "armIgnoresOldStatus "
