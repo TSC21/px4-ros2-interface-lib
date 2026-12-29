@@ -1,0 +1,159 @@
+name: Checks
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  build_and_test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    container:
+      image: rostooling/setup-ros-docker:ubuntu-noble-latest
+    steps:
+      - name: Setup ROS 2
+        uses: ros-tooling/setup-ros@v0.7
+        with:
+          required-ros-distributions: jazzy
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build and test
+        id: ros-build
+        uses: ros-tooling/action-ros-ci@v0.3
+        with:
+          package-name:
+          import-token: ${{ secrets.GITHUB_TOKEN }}
+          vcs-repo-file-url: |
+            $GITHUB_WORKSPACE/dependencies.repos
+          target-ros2-distro: jazzy
+          colcon-defaults: |
+            {
+              "build": {
+                "merge-install": true
+              },
+              "test": {
+                "packages-select-regex": [
+                  "px4_ros2_cpp",
+                  "px4_ros2_sdk"
+                ],
+                "ctest-args": [
+                  "-R", "unit_tests"
+                ],
+                "merge-install": true
+              }
+            }
+
+      # Documentation (sphinx requires the code to be compiled)
+      - name: Install doxygen & sphinx
+        if: ${{ !cancelled() }}
+        run: sudo apt-get update && sudo apt-get install -y doxygen python3-sphinx
+
+      - name: Run doxygen
+        if: ${{ !cancelled() }}
+        run: ./scripts/run-doxygen.sh
+
+      - name: Run sphinx
+        if: ${{ !cancelled() }}
+        run: |
+          ROS_WS_DIR="$(readlink -f ${{ steps.ros-build.outputs.ros-workspace-directory-name }})"
+          source "$ROS_WS_DIR/install/setup.bash"
+          make -C python_docs html
+          cp -r python_docs/_build/html docs/html/python
+
+      # clang-tidy
+      - name: install clang tidy
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install --yes -qq clang-tidy
+      - name: clang tidy
+        if: ${{ !cancelled() }}
+        run: |
+          ROS_WS_DIR="$(readlink -f ${{ steps.ros-build.outputs.ros-workspace-directory-name }})"
+          cd "$ROS_WS_DIR"
+          cd src
+          cd $(find -name ${{ github.event.repository.name }}|head -1) # the path looks like this: 'src/zlrido15uw/<repo-name>'
+          echo "Running clang-tidy on $PWD"
+          ./scripts/run-clang-tidy-on-project.sh "$ROS_WS_DIR"/build
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Without the files that only this branch has
+        run: git rm -rqf .github/flights .github/workflows/test_*.yml
+
+      - name: Run pre-commit
+        uses: pre-commit/action@v3.0.0
+
+      - name: Check used topics
+        run: ./scripts/check-used-topics.py
+
+  px4_build:
+    name: Build with PX4 container (as px4_build.yml)
+    runs-on: ubuntu-latest
+    container:
+      image: px4io/px4-dev-ros2-galactic:2021-09-08
+      options: --privileged --ulimit core=-1 --security-opt seccomp=unconfined
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: src/px4-ros2-interface-lib
+
+      - name: Git Ownership Workaround
+        run: git config --system --add safe.directory '*'
+
+      - name: Update ROS Keys
+        run: |
+          sudo rm /etc/apt/sources.list.d/ros2.list && \
+          sudo curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o /usr/share/keyrings/ros-archive-keyring.gpg && \
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu $(. /etc/os-release && echo $UBUNTU_CODENAME) main" | sudo tee /etc/apt/sources.list.d/ros2.list > /dev/null
+
+      - name: Prepare ccache timestamp
+        id: ccache_cache_timestamp
+        shell: cmake -P {0}
+        run: |
+          string(TIMESTAMP current_date "%Y-%m-%d-%H;%M;%S" UTC)
+          message("::set-output name=timestamp::${current_date}")
+      - name: ccache cache files
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: px4_build-ccache-${{steps.ccache_cache_timestamp.outputs.timestamp}}
+          restore-keys: px4_build-ccache-
+      - name: setup ccache
+        run: |
+          mkdir -p ~/.ccache
+          echo "base_dir = ${GITHUB_WORKSPACE}" > ~/.ccache/ccache.conf
+          echo "compression = true" >> ~/.ccache/ccache.conf
+          echo "compression_level = 6" >> ~/.ccache/ccache.conf
+          echo "max_size = 300M" >> ~/.ccache/ccache.conf
+          echo "hash_dir = false" >> ~/.ccache/ccache.conf
+          ccache -s
+          ccache -z
+
+      - name: Get and build the ros2 interface library
+        shell: bash
+        run: |
+          WS_DIR="$GITHUB_WORKSPACE"
+          . /opt/ros/galactic/setup.bash
+          cd "$WS_DIR/src"
+          # Ignore python packages due to compilation issue (can be enabled when updating ROS)
+          touch px4-ros2-interface-lib/px4_ros2_py/COLCON_IGNORE
+          touch px4-ros2-interface-lib/examples/python/COLCON_IGNORE
+          git clone --recursive https://github.com/PX4/px4_msgs.git
+          cd ..
+          colcon build --symlink-install
+      - name: ccache post-run ros workspace
+        run: ccache -s
