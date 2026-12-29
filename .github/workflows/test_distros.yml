@@ -1,0 +1,105 @@
+name: Distributions
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: distros-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  distros:
+    name: Build and unit tests (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/px4-ros2-interface-lib
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ${{ matrix.distro }}-${{ github.sha }}
+          restore-keys: ${{ matrix.distro }}-
+      - name: Dependencies
+        run: |
+          vcs import src < src/px4-ros2-interface-lib/dependencies.repos
+          git -C src/px4_msgs log -1 --format='px4_msgs %H'
+          apt-get update -qq
+          apt-get install -y -qq ccache
+          for i in 1 2 3; do rosdep update && break; sleep 30; done
+          rosdep install --from-paths src --ignore-src -y
+      - name: What the library needs on Rolling (one header is gone, and NAN needs cmath)
+        if: matrix.distro == 'rolling'
+        run: |
+          sed -i '/get_package_share_directory.hpp/d' \
+            src/px4-ros2-interface-lib/px4_ros2_cpp/src/components/message_compatibility_check.cpp
+          echo "CXXFLAGS=-include cmath" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          . "/opt/ros/$ROS_DISTRO/setup.bash"
+          export CCACHE_DIR=$PWD/.ccache
+          colcon build --cmake-args -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: ${{ matrix.distro }}-${{ github.sha }}
+      - name: Unit tests
+        run: |
+          . install/setup.bash
+          colcon test --packages-select-regex px4_ros2_cpp px4_ros2_sdk --ctest-args -R unit_tests
+          colcon test-result --all || true
+          colcon test-result --verbose
+
+  commits:
+    name: Each commit alone (Jazzy)
+    runs-on: ubuntu-latest
+    container: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/px4-ros2-interface-lib
+          fetch-depth: 0
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: commits-${{ github.sha }}
+          restore-keys: |
+            commits-
+            jazzy-
+      - name: Dependencies
+        run: |
+          git config --global --add safe.directory '*'
+          vcs import src < src/px4-ros2-interface-lib/dependencies.repos
+          apt-get update -qq
+          apt-get install -y -qq ccache
+          for i in 1 2 3; do rosdep update && break; sleep 30; done
+          rosdep install --from-paths src --ignore-src -y
+      - name: Build and unit tests of each commit
+        run: |
+          . "/opt/ros/$ROS_DISTRO/setup.bash"
+          export CCACHE_DIR=$PWD/.ccache; L=src/px4-ros2-interface-lib; T=$(git -C $L rev-parse HEAD)
+          for c in $(git -C $L rev-list --reverse 3223bb1..HEAD~1); do
+            git -C $L checkout -q $c; echo "=== $(git -C $L log -1 --format='%h %s')"
+            rm -rf build/px4_ros2_sdk* install/px4_ros2_sdk*
+            colcon build --packages-up-to-regex 'px4_ros2_(cpp|sdk.*)' --cmake-args \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            (. install/local_setup.bash; rm -rf build/*/test_results; \
+              colcon test --packages-select-regex 'px4_ros2_(cpp|sdk.*)' --ctest-args -R unit_tests; \
+              colcon test-result --all || true; colcon test-result --verbose)
+          done
+          git -C $L checkout -q $T
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: commits-${{ github.sha }}

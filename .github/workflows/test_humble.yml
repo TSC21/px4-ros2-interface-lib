@@ -1,0 +1,94 @@
+name: Flights on Humble
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: humble-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  humble:
+    name: PX4 main, the server and the application on Humble
+    runs-on: ubuntu-latest
+    container: ros:humble-ros-base
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lib
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: fly-humble-${{ github.sha }}
+          restore-keys: fly-humble-
+      - name: Tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq bc ccache g++ git libssl-dev ninja-build procps python3-pip python3-venv rsync unzip wget
+          git config --global --add safe.directory '*'
+      - name: PX4
+        run: |
+          export CCACHE_DIR=$PWD/.ccache PX4_SBOM_DISABLE=1
+          git clone -q --depth 1 https://github.com/PX4/PX4-Autopilot.git /opt/px4
+          cd /opt/px4
+          git log -1 --format='PX4 %H %cI'
+          # In an environment of its own, so that ROS keeps its versions
+          python3 -m venv /opt/venv
+          . /opt/venv/bin/activate
+          pip install -q -r Tools/setup/requirements.txt
+          make px4_sitl_sih 2>&1 | tail -3
+          test -x build/px4_sitl_sih/bin/px4
+      - name: DDS agent
+        run: |
+          export CCACHE_DIR=$PWD/.ccache
+          git clone -q --depth 1 -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git /opt/agent
+          mkdir /opt/agent/build
+          cd /opt/agent/build
+          cmake .. -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /dev/null
+          make -j4 2>&1 | tail -3
+          make install > /dev/null
+          ldconfig
+          which MicroXRCEAgent
+      - name: Workspace
+        run: |
+          export CCACHE_DIR=$PWD/.ccache
+          python3 /opt/px4/Tools/ros2/prepare_workspace.py /opt/ws | tail -20
+          rm -rf /opt/ws/src/px4-ros2-interface-lib
+          cp -r lib /opt/ws/src/px4-ros2-interface-lib
+          rm -rf /opt/ws/src/px4-ros2-interface-lib/examples /opt/ws/src/px4-ros2-interface-lib/.github
+          . /opt/ros/humble/setup.bash
+          cd /opt/ws
+          for i in 1 2 3; do rosdep update && break; sleep 30; done
+          rosdep install --from-paths src --ignore-src -y
+          colcon build --executor sequential --cmake-args -DBUILD_TESTING=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: fly-humble-${{ github.sha }}
+      - name: Flights
+        run: |
+          failed=""
+          for f in page app_exit first goals pilot sticks failsafe cpp; do
+            echo "=========== $f"
+            LOGS=/tmp/logs/$f lib/.github/flights/fly.sh $f || failed="$failed $f"
+            pkill -9 -x px4 || true
+            pkill -9 MicroXRCEAgent || true
+            pkill -9 -f px4_ros2_sdk/server || true
+            sleep 2
+            rm -rf /tmp/px4 /tmp/px4-sock-* /tmp/px4_lock-* /tmp/agent.pid
+          done
+          echo "failed:${failed:- none}"
+          [ -z "$failed" ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: humble-flights
+          path: /tmp/logs
+          retention-days: 5
