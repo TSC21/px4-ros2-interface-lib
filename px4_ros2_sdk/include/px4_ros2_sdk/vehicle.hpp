@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <px4_ros2_sdk_interfaces/action/go_to.hpp>
+#include <px4_ros2_sdk_interfaces/action/go_to_global.hpp>
 #include <px4_ros2_sdk_interfaces/action/land.hpp>
 #include <px4_ros2_sdk_interfaces/action/rtl.hpp>
 #include <px4_ros2_sdk_interfaces/action/takeoff.hpp>
@@ -109,6 +110,7 @@ class Task {
 class Vehicle {
  public:
   using GoTo = px4_ros2_sdk_interfaces::action::GoTo;
+  using GoToGlobal = px4_ros2_sdk_interfaces::action::GoToGlobal;
   using Land = px4_ros2_sdk_interfaces::action::Land;
   using Rtl = px4_ros2_sdk_interfaces::action::Rtl;
   using Takeoff = px4_ros2_sdk_interfaces::action::Takeoff;
@@ -121,6 +123,8 @@ class Vehicle {
         _group(node.create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false)),
         _takeoff_client(rclcpp_action::create_client<Takeoff>(&node, "takeoff", _group)),
         _go_to_client(rclcpp_action::create_client<GoTo>(&node, "go_to", _group)),
+        _go_to_global_client(
+            rclcpp_action::create_client<GoToGlobal>(&node, "go_to_global", _group)),
         _land_client(rclcpp_action::create_client<Land>(&node, "land", _group)),
         _rtl_client(rclcpp_action::create_client<Rtl>(&node, "rtl", _group)),
         _executor(executorOptions(_context))
@@ -161,6 +165,19 @@ class Vehicle {
     goal.set_heading = heading.has_value();
     goal.heading = heading.value_or(0.f);
     return send<GoTo>(_go_to_client, goal);
+  }
+
+  /**
+   * Fly to a position in degrees and hold it. The height is in meters, the rest is like in goTo().
+   */
+  Task goToGlobal(double latitude, double longitude, float height_above_home,
+                  const std::optional<float>& heading = {})
+  {
+    auto goal = GoToGlobal::Goal().set__latitude(latitude).set__longitude(longitude);
+    goal.height_above_home = height_above_home;
+    goal.set_heading = heading.has_value();
+    goal.heading = heading.value_or(0.f);
+    return send<GoToGlobal>(_go_to_global_client, goal);
   }
 
   Task land() { return send<Land>(_land_client, Land::Goal()); }
@@ -233,6 +250,7 @@ class Vehicle {
   rclcpp::CallbackGroup::SharedPtr _group;
   ClientPtr<Takeoff> _takeoff_client;
   ClientPtr<GoTo> _go_to_client;
+  ClientPtr<GoToGlobal> _go_to_global_client;
   ClientPtr<Land> _land_client;
   ClientPtr<Rtl> _rtl_client;
   rclcpp::executors::SingleThreadedExecutor _executor;

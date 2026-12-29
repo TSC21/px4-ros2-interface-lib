@@ -7,7 +7,7 @@ import time
 from typing import NamedTuple, Optional
 
 import rclpy
-from px4_ros2_sdk_interfaces.action import GoTo, Land, Rtl, Takeoff
+from px4_ros2_sdk_interfaces.action import GoTo, GoToGlobal, Land, Rtl, Takeoff
 from px4_ros2_sdk_interfaces.msg import Reason
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
@@ -110,6 +110,7 @@ class Vehicle:
         )
         self._takeoff_client = ActionClient(self._node, Takeoff, "takeoff")
         self._go_to_client = ActionClient(self._node, GoTo, "go_to")
+        self._go_to_global_client = ActionClient(self._node, GoToGlobal, "go_to_global")
         self._land_client = ActionClient(self._node, Land, "land")
         self._rtl_client = ActionClient(self._node, Rtl, "rtl")
         self._executor = SingleThreadedExecutor(context=node.context)
@@ -136,6 +137,21 @@ class Vehicle:
             goal.set_heading = True
             goal.heading = float(heading)
         return self._send(self._go_to_client, goal)
+
+    def go_to_global(
+        self,
+        latitude: float,
+        longitude: float,
+        height_above_home: float,
+        heading: Optional[float] = None,
+    ) -> Task:
+        """Fly to a position [deg] and hold it. The height is in [m], the rest is like in go_to()."""
+        goal = GoToGlobal.Goal(latitude=float(latitude), longitude=float(longitude))
+        goal.height_above_home = float(height_above_home)
+        if heading is not None:
+            goal.set_heading = True
+            goal.heading = float(heading)
+        return self._send(self._go_to_global_client, goal)
 
     def land(self) -> Task:
         return self._send(self._land_client, Land.Goal())
