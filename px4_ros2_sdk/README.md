@@ -57,12 +57,19 @@ These are ROS 2 actions, so C++ programs and behavior trees can use them directl
 A new goal replaces the running one. When a goal is canceled, the vehicle stops and holds the position. A takeoff that is canceled below 1 m lands, or disarms on the ground.
 The feedback is the distance that is left, for `land` the height above home. If it stays away for 10 s, the server is gone.
 
-## Python
+## Python and C++
 
 Each call returns a `Task` once the server has answered, within 10 s. It has `wait()`, `done()`, `cancel()` and `distance_remaining()`, which is infinite at first.
 The result has `success`, `reason` and `message`, see below.
 Your node does not have to spin, and `wait()` also works in a callback.
 To land after Ctrl-C, a program has to start with `rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)`. Otherwise Ctrl-C ends ROS 2 first, and no `land()` arrives.
+
+In C++ the same calls are in `px4_ros2_sdk/vehicle.hpp`, for programs that link `px4_ros2_sdk::px4_ros2_sdk`:
+
+```cpp
+px4_ros2_sdk::Vehicle vehicle(*node);
+const px4_ros2_sdk::Result result = vehicle.goTo(10.f, 0.f, 5.f).wait();
+```
 
 ## How a goal ends
 
