@@ -49,6 +49,7 @@ ros2 action send_goal /land px4_ros2_sdk_interfaces/action/Land "{}"
 | --- | --- |
 | `takeoff` | Arms the vehicle if needed, takes off and holds the position. `height` is in meters above the current position. It needs a global position, for example from GNSS. |
 | `go_to` | Flies to a position and holds it. It flies straight, at the PX4 cruise speed, 5 m/s by default, and does not know the ground or obstacles. `north`, `east` and `up` are in meters from home. That is where the vehicle was last armed, or the place that was set by hand. `up` has to be positive. `heading` is in radians from north, clockwise, in an action with `set_heading: true`. Without it, the vehicle keeps its heading. |
+| `go_to_global` | Flies to a `latitude` and `longitude`, in degrees. `height_above_home` is in meters. The rest is like in `go_to`. |
 | `land` | Lands at the current position. |
 | `rtl` | Returns and lands, with the Return mode of PX4. It climbs to the return height first, at most 60 m by default. |
 
