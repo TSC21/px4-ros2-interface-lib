@@ -2,8 +2,7 @@ name: Build and test
 on:
   push:
     branches:
-    - 'main'
-    - 'docs_test'
+    - 'test/**'
   pull_request:
     branches:
     - '*'
@@ -13,7 +12,7 @@ defaults:
 jobs:
   build_and_test:
     name: Build and test
-    runs-on: [runs-on,"runner=${{ vars.RUNSON_CI_BUILDER_DEFAULT_X64 }}","run-id=${{ github.run_id }}"]
+    runs-on: ubuntu-latest
     container:
       image: rostooling/setup-ros-docker:ubuntu-noble-latest
     steps:
@@ -61,13 +60,6 @@ jobs:
           source "$ROS_WS_DIR/install/setup.bash"
           make -C python_docs html
           cp -r python_docs/_build/html docs/html/python
-
-      - name: Deploy
-        if: github.event_name == 'push'
-        uses: peaceiris/actions-gh-pages@v3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./docs/html
 
       # clang-tidy
       - name: install clang tidy
