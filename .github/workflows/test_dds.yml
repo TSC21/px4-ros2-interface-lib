@@ -1,0 +1,46 @@
+name: Without PX4
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: dds-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  dds:
+    name: ${{ matrix.distro }}, ${{ matrix.dds }} (${{ matrix.run }})
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.distro }}-ros-base
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy]
+        dds: [as shipped]
+        run: [1]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          . "/opt/ros/$ROS_DISTRO/setup.bash"
+          dpkg -l | grep -E "ros-$ROS_DISTRO-(fastrtps|fastdds|rmw-fastrtps-cpp|rmw-cyclonedds-cpp|cyclonedds) " | awk '{print $2, $3}'
+          case "${{ matrix.dds }}" in
+            "without shared memory")
+              export FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+              # Fast DDS 2.6 on Humble does not know the variable, there it needs a profile
+              export FASTRTPS_DEFAULT_PROFILES_FILE=$PWD/UDP.xml
+              printf '%s\n' '<?xml version="1.0" encoding="UTF-8" ?>' '<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">' \
+                '<transport_descriptors><transport_descriptor><transport_id>udp</transport_id><type>UDPv4</type></transport_descriptor></transport_descriptors>' \
+                '<participant profile_name="udp" is_default_profile="true"><rtps><userTransports><transport_id>udp</transport_id></userTransports><useBuiltinTransports>false</useBuiltinTransports></rtps></participant>' \
+                '</profiles>' > UDP.xml ;;
+            "Cyclone DDS")
+              apt-get update -qq && apt-get install -y -qq "ros-$ROS_DISTRO-rmw-cyclonedds-cpp" > /dev/null
+              export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ;;
+          esac
+          nproc
+          python3 .github/flights/dying_neighbor.py 150
+
