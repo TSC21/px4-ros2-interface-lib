@@ -1,0 +1,191 @@
+name: Flights
+on:
+  push:
+    branches:
+      - 'test/**'
+permissions:
+  contents: read
+concurrency:
+  group: fly-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  prepare:
+    name: Build PX4 main and the workspace
+    runs-on: ubuntu-latest
+    container: ghcr.io/px4/px4-dev-ros2:main-jazzy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lib
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: px4-${{ github.sha }}
+          restore-keys: px4-
+      - name: PX4
+        run: |
+          export CCACHE_DIR=$PWD/.ccache PX4_SBOM_DISABLE=1
+          git config --global --add safe.directory '*'
+          git clone -q --depth 1 https://github.com/PX4/PX4-Autopilot.git /opt/px4
+          cd /opt/px4
+          git log -1 --format='PX4 %H %cI'
+          make px4_sitl_sih 2>&1 | tail -3
+          test -x build/px4_sitl_sih/bin/px4
+      - name: Workspace
+        run: |
+          export CCACHE_DIR=$PWD/.ccache
+          python3 /opt/px4/Tools/ros2/prepare_workspace.py /opt/ws | tail -20
+          rm -rf /opt/ws/src/px4-ros2-interface-lib
+          cp -r lib /opt/ws/src/px4-ros2-interface-lib
+          rm -rf /opt/ws/src/px4-ros2-interface-lib/examples /opt/ws/src/px4-ros2-interface-lib/.github
+          source /opt/ros/jazzy/setup.bash
+          cd /opt/ws
+          sudo apt-get update -qq
+          for i in 1 2 3; do rosdep update --rosdistro jazzy && break; sleep 30; done
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+          colcon build --executor sequential --cmake-args -DBUILD_TESTING=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          tar -czf "$GITHUB_WORKSPACE/prepared.tar.gz" -C / opt/ws/install \
+            $(cd / && ls -d opt/ws/build/*/integration_tests opt/ws/build/px4_ros2_cpp/*.so) \
+            opt/px4/build/px4_sitl_sih/bin opt/px4/build/px4_sitl_sih/etc opt/px4/test opt/px4/test_data
+          ls -la "$GITHUB_WORKSPACE/prepared.tar.gz"
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: px4-${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared
+          path: prepared.tar.gz
+          compression-level: 0
+          retention-days: 2
+
+  integration:
+    name: Integration tests with the runner of PX4 (${{ matrix.package }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ghcr.io/px4/px4-dev-ros2:main-jazzy
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [px4_ros2_sdk, px4_ros2_cpp]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared
+      - run: tar -xzf prepared.tar.gz -C /
+      - run: |
+          source /opt/ws/install/setup.bash
+          cd /opt/px4
+          test/ros_test_runner.py --verbose --model quadx --build-dir build/px4_sitl_sih \
+            --config-file test/ros_tests/config-sih-zenoh.json --log-dir /tmp/logs \
+            --px4-ros2-interface-lib-build-dir /opt/ws/build/${{ matrix.package }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-${{ matrix.package }}
+          path: /tmp/logs
+          retention-days: 5
+
+  flights:
+    name: Flight ${{ matrix.flight }} (${{ matrix.run }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ghcr.io/px4/px4-dev-ros2:main-jazzy
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        run: [1, 2, 3]
+        flight:
+          - failsafe_clears
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared
+      - run: tar -xzf prepared.tar.gz -C /
+      - name: Packages that only this flight needs
+        run: |
+          p=$(sed -n 's/^# apt: //p' .github/flights/${{ matrix.flight }}.py)
+          if [ -n "$p" ]; then sudo apt-get update -qq && sudo apt-get install -y -qq $p; fi
+      - run: .github/flights/fly.sh ${{ matrix.flight }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flight-${{ matrix.flight }}-${{ matrix.run }}
+          path: /tmp/logs
+          retention-days: 5
+
+  control:
+    name: Without ${{ matrix.change }} the flight has to fail
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ghcr.io/px4/px4-dev-ros2:main-jazzy
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        change:
+          - own_mode_after_late_takeoff
+          - old_goals_after_standing_still
+          - wait_before_the_motors
+          - disarm_that_the_server_did_not_cause
+          - failsafe_that_clears_on_the_ground
+          - disarm_that_ros_did_not_see
+          - arming_by_hand
+          - own_disarm
+          - own_landing
+          - own_landing_after_a_low_cancel
+          - activation_by_px4
+          - one_arming_at_a_time
+          - cancel_waits_for_the_arming
+          - no_takeoff_after_a_cancel
+          - result_of_an_old_goal
+          - limit_of_100_km
+          - height_above_zero
+          - keep_the_heading
+          - no_disarm_after_a_takeoff
+          - end_without_the_automatic_disarm
+          - wrapped_heading
+          - px4_selects_the_mode_itself
+          - last_target_after_a_disarm
+          - refusal_waits_for_the_reason
+          - disarm_after_a_cancel
+          - disarm_after_the_goal_ended
+          - disarm_before_land_and_rtl
+          - land_after_a_low_cancel
+          - end_after_the_disarm
+          - rest_of_the_takeoff
+          - follow_while_stopping
+          - global_position_for_takeoff
+          - other_servers
+          - longer_than_px4_takes
+          - orderly_end
+          - library_scheduled_mode_ends_on_a_disarm
+          - library_arm_ends_after_a_quick_disarm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: px4-${{ github.sha }}
+          restore-keys: px4-
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared
+      - run: tar -xzf prepared.tar.gz -C /
+      - run: CCACHE_DIR=$PWD/.ccache python3 .github/flights/control.py ${{ matrix.change }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: control-${{ matrix.change }}
+          path: /tmp/logs
+          retention-days: 5
