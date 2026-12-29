@@ -2,8 +2,7 @@ name: Validate mission schema & examples
 on:
   push:
     branches:
-    - 'main'
-    - 'release/*'
+    - 'test/**'
   pull_request:
     branches:
     - '**'
