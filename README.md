@@ -59,6 +59,8 @@ public:
 ## Examples
 There are code examples under [examples/cpp](examples/cpp) for C++ and [examples/python](examples/python) for Python.
 
+For an application that only has to take off, go to positions, land and return, see [px4_ros2_sdk](px4_ros2_sdk).
+
 ## Development
 For development, install the pre-commit scripts:
 ```shell
