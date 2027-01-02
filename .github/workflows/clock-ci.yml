@@ -1,0 +1,37 @@
+name: Check ROS 2 clock changes
+on:
+  push:
+    branches: ['ci/clock-recovery-*']
+permissions:
+  contents: read
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical, rolling]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src/px4-ros2-interface-lib
+          persist-credentials: false
+      - name: Build the library and examples
+        shell: bash
+        run: |
+          set -eo pipefail
+          vcs import src < src/px4-ros2-interface-lib/dependencies.repos
+          git -C src/px4_msgs checkout --detach 4002a08f9719e8cfbb080a6648bd1b5f66b2df41
+          apt-get update
+          rosdep update || (sleep 30; rosdep update) || (sleep 60; rosdep update)
+          rosdep install --from-paths src --ignore-src -y
+          source "/opt/ros/$ROS_DISTRO/setup.bash"
+          colcon build --executor sequential
+      - name: Run the unit tests
+        shell: bash
+        run: |
+          source install/setup.bash
+          colcon test --packages-select px4_ros2_cpp --ctest-args -R unit_tests
+          colcon test-result --verbose
